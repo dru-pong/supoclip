@@ -1,4 +1,5 @@
 import { cancellationUpdate } from "./cancellation-feedback";
+import { releaseSubscriptionSchedule } from "./stripe-subscription-schedule";
 import type Stripe from "stripe";
 import {
   parseBillingMigration,
@@ -123,6 +124,9 @@ export async function cancelMigrationReplacement(
     if (stripeObjectId(current.customer) !== destination.customerId)
       throw new Error("Destination cancellation owner mismatch");
     if (current.status !== "canceled" && !current.cancel_at_period_end) {
+      await releaseSubscriptionSchedule(client, current, {
+        idempotencyKey: key + ":subscription",
+      });
       await client.subscriptions.update(
         current.id,
         { cancel_at_period_end: true },
@@ -176,10 +180,12 @@ export async function requestMigrationCancellation(
   if (stripeObjectId(sub.customer) !== current.source.customerId)
     throw new Error("Source cancellation owner mismatch");
   if (sub.status !== "canceled" && !sub.cancel_at_period_end) {
+    const sourceKey = `migration:${record.operationId}:source-user-cancel`;
+    await releaseSubscriptionSchedule(source, sub, { idempotencyKey: sourceKey });
     await source.subscriptions.update(
       sub.id,
       cancellationUpdate(reason),
-      { idempotencyKey: `migration:${record.operationId}:source-user-cancel` },
+      { idempotencyKey: sourceKey },
     );
   }
   const verifiedSource = await source.subscriptions.retrieve(
